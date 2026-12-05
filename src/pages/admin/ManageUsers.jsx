@@ -1,59 +1,104 @@
 import { useEffect, useMemo, useState } from "react";
+import {
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+import { db } from "../../firebase";
 
-const STORAGE_KEY = "beitak_admin_users";
 const FILTERS = ["All", "Active", "Suspended"];
 
-const INITIAL_USERS = [
-  { id: "US-1001", name: "Nour Mohamed", email: "nour@gmail.com", phone: "01000000011", area: "Smouha", bookings: 12, status: "Active" },
-  { id: "US-1002", name: "Mariam Adel", email: "mariam@example.com", phone: "01000000012", area: "Stanley", bookings: 8, status: "Active" },
-  { id: "US-1003", name: "Hassan Mostafa", email: "hassan@example.com", phone: "01000000013", area: "Sidi Gaber", bookings: 5, status: "Active" },
-  { id: "US-1004", name: "Salma Ahmed", email: "salma@example.com", phone: "01000000014", area: "Gleem", bookings: 9, status: "Active" },
-  { id: "US-1005", name: "Omar Tarek", email: "omar@example.com", phone: "01000000015", area: "Roushdy", bookings: 4, status: "Suspended" },
-];
-
-function readUsers() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-    return Array.isArray(saved) ? saved : INITIAL_USERS;
-  } catch {
-    return INITIAL_USERS;
-  }
-}
-
 export default function ManageUsers() {
-  const [users, setUsers] = useState(readUsers);
+  const [customers, setCustomers] = useState([]);
+  const [bookingsByCustomer, setBookingsByCustomer] = useState({});
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
   const [selected, setSelected] = useState(null);
 
   useEffect(() => {
-    if (!localStorage.getItem(STORAGE_KEY)) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(users));
+    // 1. الاستماع اللحظي لكل العملاء من Firestore
+    const customersQ = query(
+      collection(db, "users"),
+      where("role", "==", "customer")
+    );
+
+    const unsubUsers = onSnapshot(
+      customersQ,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            ...data,
+            name: data.fullName || data.name || "Customer",
+            area: data.address || data.location || data.area || "—",
+            status: data.status || "Active",
+          };
+        });
+        setCustomers(list);
+        setLoading(false);
+      },
+      (error) => {
+        console.error("Error loading customers:", error);
+        setLoading(false);
+      }
+    );
+
+    // 2. حساب عدد الحجوزات الفعلي لكل عميل من bookings
+    const unsubBookings = onSnapshot(collection(db, "bookings"), (snapshot) => {
+      const counts = {};
+      snapshot.docs.forEach((d) => {
+        const cId = d.data().customerId;
+        if (cId) {
+          counts[cId] = (counts[cId] || 0) + 1;
+        }
+      });
+      setBookingsByCustomer(counts);
+    });
+
+    return () => {
+      unsubUsers();
+      unsubBookings();
+    };
+  }, []);
+
+  const changeStatus = async (id, status) => {
+    try {
+      await updateDoc(doc(db, "users", id), { status });
+      if (selected && selected.id === id) {
+        setSelected((prev) => (prev ? { ...prev, status } : null));
+      }
+    } catch (error) {
+      console.error("Error updating user status:", error);
+      alert("حصل مشكلة أثناء تحديث حالة المستخدم.");
     }
-  }, [users]);
-
-  const save = (next) => {
-    setUsers(next);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    if (selected) setSelected(next.find((item) => item.id === selected.id) || null);
   };
 
-  const changeStatus = (id, status) => {
-    save(users.map((u) => (u.id === id ? { ...u, status } : u)));
-  };
+  const usersWithCounts = useMemo(
+    () =>
+      customers.map((u) => ({
+        ...u,
+        bookings: bookingsByCustomer[u.id] ?? 0,
+      })),
+    [customers, bookingsByCustomer]
+  );
 
   const visibleUsers = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return users.filter((u) => {
+    const queryText = search.trim().toLowerCase();
+    return usersWithCounts.filter((u) => {
       const statusMatch = filter === "All" || u.status === filter;
       const searchMatch =
-        !query ||
+        !queryText ||
         [u.name, u.email, u.area, u.id].some((v) =>
-          String(v || "").toLowerCase().includes(query)
+          String(v || "").toLowerCase().includes(queryText)
         );
       return statusMatch && searchMatch;
     });
-  }, [users, search, filter]);
+  }, [usersWithCounts, search, filter]);
 
   return (
     <>
@@ -92,13 +137,21 @@ export default function ManageUsers() {
         <div className="customer-card-header">
           <div className="customer-card-title">Customers</div>
         </div>
-        {visibleUsers.length === 0 ? (
+        {loading ? (
+          <p style={{ color: "#64748b" }}>Loading customers...</p>
+        ) : visibleUsers.length === 0 ? (
           <p style={{ color: "#64748b" }}>No users match your search.</p>
         ) : (
           <div style={{ overflowX: "auto" }}>
             <table className="customer-table">
               <thead>
-                <tr><th>Customer</th><th>Area</th><th>Bookings</th><th>Status</th><th>Action</th></tr>
+                <tr>
+                  <th>Customer</th>
+                  <th>Area</th>
+                  <th>Bookings</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
               </thead>
               <tbody>
                 {visibleUsers.map((u) => (
@@ -108,20 +161,42 @@ export default function ManageUsers() {
                       <div style={{ color: "#94a3b8", fontSize: 12 }}>{u.email}</div>
                     </td>
                     <td>{u.area || "—"}</td>
-                    <td>{u.bookings ?? 0}</td>
+                    <td>{u.bookings}</td>
                     <td>
-                      <span className={`status-pill ${u.status === "Active" ? "status-confirmed" : "status-suspended"}`}>
+                      <span
+                        className={`status-pill ${
+                          u.status === "Active" ? "status-confirmed" : "status-suspended"
+                        }`}
+                      >
                         {u.status}
                       </span>
                     </td>
                     <td>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                         {u.status === "Suspended" ? (
-                          <button type="button" className="customer-tab-btn" onClick={() => changeStatus(u.id, "Active")}>Restore</button>
+                          <button
+                            type="button"
+                            className="customer-tab-btn"
+                            onClick={() => changeStatus(u.id, "Active")}
+                          >
+                            Restore
+                          </button>
                         ) : (
-                          <button type="button" className="customer-danger-btn" onClick={() => changeStatus(u.id, "Suspended")}>Suspend</button>
+                          <button
+                            type="button"
+                            className="customer-danger-btn"
+                            onClick={() => changeStatus(u.id, "Suspended")}
+                          >
+                            Suspend
+                          </button>
                         )}
-                        <button type="button" className="customer-tab-btn" onClick={() => setSelected(u)}>Details</button>
+                        <button
+                          type="button"
+                          className="customer-tab-btn"
+                          onClick={() => setSelected(u)}
+                        >
+                          Details
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -135,18 +210,42 @@ export default function ManageUsers() {
       <style>{`.status-suspended { background: #fee2e2; color: #b91c1c; }`}</style>
 
       {selected && (
-        <div role="dialog" aria-modal="true" aria-label="Customer details" onClick={() => setSelected(null)} style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,.45)", zIndex: 20, display: "grid", placeItems: "center", padding: 16 }}>
-          <section className="customer-card" onClick={(e) => e.stopPropagation()} style={{ width: "min(100%, 460px)", boxSizing: "border-box" }}>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Customer details"
+          onClick={() => setSelected(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15,23,42,.45)",
+            zIndex: 20,
+            display: "grid",
+            placeItems: "center",
+            padding: 16,
+          }}
+        >
+          <section
+            className="customer-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: "min(100%, 460px)", boxSizing: "border-box" }}
+          >
             <div className="customer-card-header">
               <div className="customer-card-title">Customer Details</div>
-              <button type="button" className="customer-tab-btn" onClick={() => setSelected(null)}>Close</button>
+              <button
+                type="button"
+                className="customer-tab-btn"
+                onClick={() => setSelected(null)}
+              >
+                Close
+              </button>
             </div>
             <p><strong>Name:</strong> {selected.name}</p>
             <p><strong>ID:</strong> {selected.id}</p>
             <p><strong>Email:</strong> {selected.email || "—"}</p>
             <p><strong>Phone:</strong> {selected.phone || "—"}</p>
             <p><strong>Area:</strong> {selected.area || "—"}</p>
-            <p><strong>Bookings:</strong> {selected.bookings ?? 0}</p>
+            <p><strong>Bookings:</strong> {selected.bookings}</p>
             <p><strong>Status:</strong> {selected.status}</p>
           </section>
         </div>

@@ -46,7 +46,7 @@ export default function Login() {
       };
 
       
-      if (!cred.user.emailVerified) {
+      if (!cred.user.emailVerified && userData.role !== "admin") {
         login(userData);
         navigate("/verify-email");
         return;

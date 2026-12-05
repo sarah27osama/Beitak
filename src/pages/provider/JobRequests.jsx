@@ -1,5 +1,7 @@
 import { Fragment, useState } from "react";
 import { useOutletContext } from "react-router-dom";
+import { doc, updateDoc } from "firebase/firestore";
+import { db } from "../../firebase";
 import {
   formatProviderCurrency,
   formatProviderDate,
@@ -28,10 +30,19 @@ export default function JobRequests() {
       ? jobRequests
       : jobRequests.filter((request) => request.status === activeFilter);
 
-  const updateRequest = (requestId, action) => {
-    setJobRequests((currentRequests) =>
-      transitionJobRequest(currentRequests, requestId, action),
-    );
+  const updateRequest = async (requestId, action) => {
+    const newStatus = action === "accept" ? "Confirmed" : "Declined";
+    try {
+      const reqDoc = doc(db, "jobRequests", requestId);
+      await updateDoc(reqDoc, { status: newStatus });
+
+      setJobRequests((currentRequests) =>
+        transitionJobRequest(currentRequests, requestId, action),
+      );
+    } catch (error) {
+      console.error("Error updating job request:", error);
+      alert("حصل مشكلة أثناء تحديث الطلب، حاولي تاني.");
+    }
   };
 
   const toggleRequestDetails = (requestId) => {
@@ -79,7 +90,7 @@ export default function JobRequests() {
               <tr>
                 <th scope="col">Customer</th>
                 <th scope="col">Requested Service</th>
-                <th scope="col">Date &amp; Time</th>
+                <th scope="col">Date & Time</th>
                 <th scope="col">Location</th>
                 <th scope="col">Price</th>
                 <th scope="col">Status</th>
@@ -190,9 +201,6 @@ export default function JobRequests() {
             </tbody>
           </table>
         </div>
-        <p className="provider-demo-note">
-          These requests are sample data for demonstration only.
-        </p>
       </section>
     </div>
   );

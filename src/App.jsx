@@ -55,7 +55,7 @@ function ProtectedRoute({ children, allowedRole }) {
   }
 
 
-  if (!user.emailVerified) {
+  if (!user.emailVerified && user.role !== "admin") {
     return <Navigate to="/verify-email" replace />;
   }
 

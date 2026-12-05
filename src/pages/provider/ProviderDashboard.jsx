@@ -1,4 +1,6 @@
 import { Link, useOutletContext } from "react-router-dom";
+import { doc, updateDoc } from "firebase/firestore";
+import { db } from "../../firebase";
 import {
   formatProviderCurrency,
   formatProviderDate,
@@ -27,10 +29,26 @@ export default function ProviderDashboard() {
     0,
   );
 
-  const updateRequest = (requestId, action) => {
-    setJobRequests((currentRequests) =>
-      transitionJobRequest(currentRequests, requestId, action),
-    );
+  const updateRequest = async (requestId, action) => {
+    const statusMap = {
+      accept: "Confirmed",
+      decline: "Declined",
+      complete: "Completed",
+    };
+    const newStatus = statusMap[action];
+    if (!newStatus) return;
+
+    try {
+      const reqDoc = doc(db, "jobRequests", requestId);
+      await updateDoc(reqDoc, { status: newStatus });
+
+      setJobRequests((currentRequests) =>
+        transitionJobRequest(currentRequests, requestId, action),
+      );
+    } catch (error) {
+      console.error("Error updating request from dashboard:", error);
+      alert("حصل مشكلة أثناء تحديث الطلب، حاولي تاني.");
+    }
   };
 
   const recentRequests = jobRequests.slice(0, 5);
@@ -114,7 +132,7 @@ export default function ProviderDashboard() {
               {recentRequests.map((request) => (
                 <tr key={request.id}>
                   <td data-label="Request">
-                    <strong>{request.id}</strong>
+                    <strong>{request.requestCode || request.id.slice(0, 6)}</strong>
                   </td>
                   <td data-label="Customer">{request.customerName}</td>
                   <td data-label="Service">{request.service}</td>
@@ -178,9 +196,6 @@ export default function ProviderDashboard() {
             </tbody>
           </table>
         </div>
-        <p className="provider-demo-note">
-          Demo data only. Earnings shown here are not real payments.
-        </p>
       </section>
     </div>
   );

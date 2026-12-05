@@ -1,127 +1,3 @@
-// import { useState } from "react";
-// import { Link } from "react-router-dom";
-
-// const ALL_SERVICES = [
-//   {
-//     id: 1,
-//     category: "Plumbing",
-//     title: "Pipe & Leak Repair",
-//     desc: "Fix kitchen, bathroom, and main water pipe leaks with warranty.",
-//     price: "200 EGP",
-//   },
-//   {
-//     id: 2,
-//     category: "Plumbing",
-//     title: "Water Heater Installation",
-//     desc: "Safe installation and maintenance for electric and gas water heaters.",
-//     price: "300 EGP",
-//   },
-//   {
-//     id: 3,
-//     category: "Electrical",
-//     title: "Electrical Panel & Wiring",
-//     desc: "Circuit breaker replacement, short-circuit repair, and full wiring.",
-//     price: "250 EGP",
-//   },
-//   {
-//     id: 4,
-//     category: "Electrical",
-//     title: "Lighting & Chandelier Setup",
-//     desc: "Indoor and outdoor LED lighting, switches, and ceiling fans.",
-//     price: "180 EGP",
-//   },
-//   {
-//     id: 5,
-//     category: "AC Maintenance",
-//     title: "AC Gas Refill & Cooling Check",
-//     desc: "Freon recharge, pressure check, and compressor diagnostics.",
-//     price: "400 EGP",
-//   },
-//   {
-//     id: 6,
-//     category: "AC Maintenance",
-//     title: "AC Deep Cleaning",
-//     desc: "Complete indoor and outdoor unit wash for better airflow.",
-//     price: "300 EGP",
-//   },
-//   {
-//     id: 7,
-//     category: "Carpentry",
-//     title: "Door Locks & Hinges Repair",
-//     desc: "Wooden door alignment, lock replacement, and cabinet repairs.",
-//     price: "220 EGP",
-//   },
-//   {
-//     id: 8,
-//     category: "Cleaning",
-//     title: "Deep Home Cleaning",
-//     desc: "Full apartment sanitization, kitchen degreasing, and floor care.",
-//     price: "500 EGP",
-//   },
-// ];
-
-// export default function Services() {
-//   const [selectedCategory, setSelectedCategory] = useState("All");
-
-//   const categories = ["All", "Plumbing", "Electrical","Painting", "AC Maintenance", "Carpentry", "Cleaning", "Appliance Repair" , "Gardening", "Moving&Packing","Insects Control"];
-
-//   const filtered =
-//     selectedCategory === "All"
-//       ? ALL_SERVICES
-//       : ALL_SERVICES.filter((s) => s.category === selectedCategory);
-
-//   return (
-//     <div className="public-container">
-//       <h1 className="section-heading">All Home Maintenance Services</h1>
-//       <p style={{ color: "#475569", marginBottom: "24px" }}>
-//         Browse our verified maintenance categories and book trusted technicians in Alexandria.
-//       </p>
-
-//       {/* Category Filter Buttons */}
-//       <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginBottom: "28px" }}>
-//         {categories.map((cat) => (
-//           <button
-//             key={cat}
-//             onClick={() => setSelectedCategory(cat)}
-//             className={selectedCategory === cat ? "btn-primary" : "btn-outline"}
-//             style={{ cursor: "pointer" }}
-//           >
-//             {cat}
-//           </button>
-//         ))}
-//       </div>
-
-//       <div className="cards-grid">
-//         {filtered.map((service) => (
-//           <div key={service.id} className="service-card">
-//             <div>
-//               <span className="service-category-badge">{service.category}</span>
-//               <h3 style={{ fontSize: "18px", margin: "12px 0 8px 0" }}>{service.title}</h3>
-//               <p style={{ color: "#475569", fontSize: "14px", lineHeight: "1.5" }}>
-//                 {service.desc}
-//               </p>
-//             </div>
-
-//             <div>
-//               <div style={{ fontWeight: "700", color: "#0f172a", marginBottom: "12px" }}>
-//                 Starting from {service.price}
-//               </div>
-//               <Link
-//                 to={`/search?q=${encodeURIComponent(service.category)}`}
-//                 className="btn-primary"
-//                 style={{ display: "block", textAlign: "center" }}
-//               >
-//                 Book Now
-//               </Link>
-//             </div>
-//           </div>
-//         ))}
-//       </div>
-//     </div>
-//   );
-// }
-
-
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -133,25 +9,62 @@ import {
 
 import { db } from "../../firebase";
 
+const DEFAULT_CATEGORIES = [
+  "All",
+  "Plumbing",
+  "Electrical",
+  "Painting",
+  "AC Maintenance",
+  "Carpentry",
+  "Cleaning",
+  "Appliance Repair",
+  "Gardening",
+  "Moving&Packing",
+  "Insects Control",
+];
+
+// توحيد المسميات المختلفة في Firestore تحت القسم الرسمي للزرار
+const CATEGORY_ALIASES = {
+  ac: "AC Maintenance",
+  "ac maintenance": "AC Maintenance",
+  hvac: "AC Maintenance",
+  electricity: "Electrical",
+  electric: "Electrical",
+  electrical: "Electrical",
+  plumbing: "Plumbing",
+  painting: "Painting",
+  carpentry: "Carpentry",
+  cleaning: "Cleaning",
+  "appliance repair": "Appliance Repair",
+  appliances: "Appliance Repair",
+  gardening: "Gardening",
+  "moving and packing": "Moving&Packing",
+  "moving packing": "Moving&Packing",
+  moving: "Moving&Packing",
+  "insects control": "Insects Control",
+  "pest control": "Insects Control",
+};
+
+function getCanonicalCategory(value) {
+  const cleaned = String(value || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[-_]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return "General";
+  if (CATEGORY_ALIASES[cleaned]) return CATEGORY_ALIASES[cleaned];
+
+  // لو اسم قسم جديد فعلاً مش في القائمة، نرجعه زي ما هو بأول حرف كابيتال
+  return String(value).trim();
+}
+
 export default function Services() {
   const [services, setServices] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
-
-  const categories = [
-    "All",
-    "Plumbing",
-    "Electrical",
-    "Painting",
-    "AC Maintenance",
-    "Carpentry",
-    "Cleaning",
-    "Appliance Repair",
-    "Gardening",
-    "Moving&Packing",
-    "Insects Control",
-  ];
 
   useEffect(() => {
     const servicesQuery = query(
@@ -162,12 +75,33 @@ export default function Services() {
     const unsubscribe = onSnapshot(
       servicesQuery,
       (snapshot) => {
-        const servicesData = snapshot.docs.map((serviceDoc) => ({
-          id: serviceDoc.id,
-          ...serviceDoc.data(),
-        }));
+        const seenKeys = new Set();
+        const uniqueServices = [];
 
-        setServices(servicesData);
+        snapshot.docs.forEach((serviceDoc) => {
+          const data = serviceDoc.data();
+          const canonicalCategory = getCanonicalCategory(
+            data.category || data.specialty
+          );
+
+          // منع تكرار الكروت المتشابهة في العنوان والقسم والسعر
+          const dedupeKey = `${canonicalCategory.toLowerCase()}|${String(
+            data.title || ""
+          )
+            .toLowerCase()
+            .trim()}|${data.price}`;
+
+          if (!seenKeys.has(dedupeKey)) {
+            seenKeys.add(dedupeKey);
+            uniqueServices.push({
+              id: serviceDoc.id,
+              ...data,
+              canonicalCategory,
+            });
+          }
+        });
+
+        setServices(uniqueServices);
         setError("");
         setIsLoading(false);
       },
@@ -185,7 +119,7 @@ export default function Services() {
     selectedCategory === "All"
       ? services
       : services.filter(
-          (service) => service.category === selectedCategory
+          (service) => service.canonicalCategory === selectedCategory
         );
 
   return (
@@ -207,7 +141,7 @@ export default function Services() {
           marginBottom: "28px",
         }}
       >
-        {categories.map((cat) => (
+        {DEFAULT_CATEGORIES.map((cat) => (
           <button
             key={cat}
             onClick={() => setSelectedCategory(cat)}
@@ -239,7 +173,7 @@ export default function Services() {
             <div key={service.id} className="service-card">
               <div>
                 <span className="service-category-badge">
-                  {service.category}
+                  {service.canonicalCategory}
                 </span>
 
                 <h3
@@ -275,7 +209,7 @@ export default function Services() {
                 </div>
 
                 <Link
-                  to={`/search?q=${encodeURIComponent(service.category)}`}
+                  to={`/search?q=${encodeURIComponent(service.canonicalCategory)}`}
                   className="btn-primary"
                   style={{
                     display: "block",

@@ -1,31 +1,37 @@
 import { useEffect, useMemo, useState } from "react";
+import {
+  collection,
+  doc,
+  onSnapshot,
+  updateDoc,
+} from "firebase/firestore";
+import { db } from "../../firebase";
+import { SPECIALTIES } from "../../constants/specialties";
 
-const STORAGE_KEY = "beitak_admin_providers";
 const FILTERS = ["All", "Pending", "Verified", "Suspended"];
 
-const INITIAL_PROVIDERS = [
-  { id: "PR-1001", name: "Mostafa Nabil", specialty: "Electrical", area: "Sidi Gaber", email: "mostafa@example.com", phone: "01000000001", applied: "2026-11-27", status: "Pending" },
-  { id: "PR-1002", name: "Mohamed Samir", specialty: "AC Maintenance", area: "Miami", email: "mohamed@example.com", phone: "01000000002", applied: "2026-11-27", status: "Pending" },
-  { id: "PR-1003", name: "Dina Ahmed", specialty: "Cleaning", area: "Smouha", email: "dina@example.com", phone: "01000000003", applied: "2026-11-26", status: "Pending" },
-  { id: "PR-1004", name: "Ahmed Hassan", specialty: "Plumbing", area: "Smouha", email: "ahmed@example.com", phone: "01000000004", applied: "2026-11-20", status: "Verified" },
-  { id: "PR-1005", name: "Omar Ibrahim", specialty: "Carpentry", area: "Gleem", email: "omar@example.com", phone: "01000000005", applied: "2026-11-18", status: "Verified" },
-];
-
-function readProviders() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-    return Array.isArray(saved) ? saved : INITIAL_PROVIDERS;
-  } catch {
-    return INITIAL_PROVIDERS;
-  }
-}
+const getSpecialtyLabel = (value) =>
+  SPECIALTIES.find((s) => s.value === value)?.label || value || "—";
 
 function formatDate(value) {
   if (!value) return "—";
-  const date = new Date(value);
+
+  let date;
+  if (typeof value?.toDate === "function") {
+    date = value.toDate();
+  } else if (typeof value === "object" && typeof value.seconds === "number") {
+    date = new Date(value.seconds * 1000);
+  } else {
+    date = new Date(value);
+  }
+
   return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+    ? "—"
+    : date.toLocaleDateString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
 }
 
 function statusClass(status) {
@@ -35,37 +41,63 @@ function statusClass(status) {
 }
 
 export default function ManageProviders() {
-  const [providers, setProviders] = useState(readProviders);
+  const [providers, setProviders] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("All");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(null);
 
   useEffect(() => {
-    if (!localStorage.getItem(STORAGE_KEY)) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(providers));
+    const unsubscribe = onSnapshot(
+      collection(db, "providers"),
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            ...data,
+            name: String(data.fullName || data.name || "Provider"),
+            area: String(data.location || data.area || "—"),
+            status: String(data.status || "Pending"),
+          };
+        });
+        setProviders(list);
+        setLoading(false);
+      },
+      (error) => {
+        console.error("Error loading providers:", error);
+        setLoading(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  const changeStatus = async (id, status) => {
+    try {
+      await updateDoc(doc(db, "providers", id), { status });
+      if (selected && selected.id === id) {
+        setSelected((prev) => (prev ? { ...prev, status } : null));
+      }
+    } catch (error) {
+      console.error("Error updating provider status:", error);
+      alert("حصل مشكلة أثناء تحديث حالة مقدم الخدمة.");
     }
-  }, [providers]);
-
-  const save = (next) => {
-    setProviders(next);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    if (selected) setSelected(next.find((item) => item.id === selected.id) || null);
-  };
-
-  const changeStatus = (id, status) => {
-    save(providers.map((p) => (p.id === id ? { ...p, status } : p)));
   };
 
   const count = (status) =>
-    status === "All" ? providers.length : providers.filter((p) => p.status === status).length;
+    status === "All"
+      ? providers.length
+      : providers.filter((p) => p.status === status).length;
 
   const visibleProviders = useMemo(() => {
     const query = search.trim().toLowerCase();
     return providers.filter((p) => {
       const matchesFilter = filter === "All" || p.status === filter;
+      const specialtyText = getSpecialtyLabel(p.specialty);
       const matchesSearch =
         !query ||
-        [p.name, p.email, p.specialty, p.area, p.id].some((v) =>
+        [p.name, p.email, p.specialty, specialtyText, p.area, p.id].some((v) =>
           String(v || "").toLowerCase().includes(query)
         );
       return matchesFilter && matchesSearch;
@@ -115,39 +147,77 @@ export default function ManageProviders() {
         <div className="customer-card-header">
           <div className="customer-card-title">All providers</div>
         </div>
-        {visibleProviders.length === 0 ? (
+        {loading ? (
+          <p style={{ color: "#64748b" }}>Loading providers...</p>
+        ) : visibleProviders.length === 0 ? (
           <p style={{ color: "#64748b" }}>No providers match your search.</p>
         ) : (
           <div style={{ overflowX: "auto" }}>
             <table className="customer-table">
               <thead>
-                <tr><th>Provider</th><th>Specialty / area</th><th>Applied</th><th>Status</th><th>Actions</th></tr>
+                <tr>
+                  <th>Provider</th>
+                  <th>Specialty / area</th>
+                  <th>Applied</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
               </thead>
               <tbody>
                 {visibleProviders.map((p) => (
                   <tr key={p.id}>
                     <td>
                       <strong>{p.name}</strong>
-                      <div style={{ color: "#94a3b8", fontSize: 12 }}>ID and credentials on record</div>
+                      <div style={{ color: "#94a3b8", fontSize: 12 }}>
+                        {p.email || "ID and credentials on record"}
+                      </div>
                     </td>
                     <td>
-                      {p.specialty || "—"}
+                      {getSpecialtyLabel(p.specialty)}
                       <div style={{ color: "#94a3b8", fontSize: 12 }}>{p.area || "—"}</div>
                     </td>
-                    <td>{formatDate(p.applied)}</td>
-                    <td><span className={`status-pill ${statusClass(p.status)}`}>{p.status}</span></td>
+                    <td>{formatDate(p.createdAt || p.applied)}</td>
+                    <td>
+                      <span className={`status-pill ${statusClass(p.status)}`}>
+                        {p.status}
+                      </span>
+                    </td>
                     <td>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                         {p.status === "Pending" && (
-                          <button type="button" className="customer-primary-btn" onClick={() => changeStatus(p.id, "Verified")}>Approve</button>
+                          <button
+                            type="button"
+                            className="customer-primary-btn"
+                            onClick={() => changeStatus(p.id, "Verified")}
+                          >
+                            Approve
+                          </button>
                         )}
                         {p.status === "Verified" && (
-                          <button type="button" className="customer-danger-btn" onClick={() => changeStatus(p.id, "Suspended")}>Suspend</button>
+                          <button
+                            type="button"
+                            className="customer-danger-btn"
+                            onClick={() => changeStatus(p.id, "Suspended")}
+                          >
+                            Suspend
+                          </button>
                         )}
                         {p.status === "Suspended" && (
-                          <button type="button" className="customer-tab-btn" onClick={() => changeStatus(p.id, "Verified")}>Restore</button>
+                          <button
+                            type="button"
+                            className="customer-tab-btn"
+                            onClick={() => changeStatus(p.id, "Verified")}
+                          >
+                            Restore
+                          </button>
                         )}
-                        <button type="button" className="customer-tab-btn" onClick={() => setSelected(p)}>Details</button>
+                        <button
+                          type="button"
+                          className="customer-tab-btn"
+                          onClick={() => setSelected(p)}
+                        >
+                          Details
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -161,19 +231,43 @@ export default function ManageProviders() {
       <style>{`.status-suspended { background: #fee2e2; color: #b91c1c; }`}</style>
 
       {selected && (
-        <div role="dialog" aria-modal="true" aria-label="Provider details" onClick={() => setSelected(null)} style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,.45)", zIndex: 20, display: "grid", placeItems: "center", padding: 16 }}>
-          <section className="customer-card" onClick={(e) => e.stopPropagation()} style={{ width: "min(100%, 480px)", boxSizing: "border-box" }}>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Provider details"
+          onClick={() => setSelected(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15,23,42,.45)",
+            zIndex: 20,
+            display: "grid",
+            placeItems: "center",
+            padding: 16,
+          }}
+        >
+          <section
+            className="customer-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: "min(100%, 480px)", boxSizing: "border-box" }}
+          >
             <div className="customer-card-header">
               <div className="customer-card-title">Provider Details</div>
-              <button type="button" className="customer-tab-btn" onClick={() => setSelected(null)}>Close</button>
+              <button
+                type="button"
+                className="customer-tab-btn"
+                onClick={() => setSelected(null)}
+              >
+                Close
+              </button>
             </div>
             <p><strong>Name:</strong> {selected.name}</p>
             <p><strong>ID:</strong> {selected.id}</p>
             <p><strong>Email:</strong> {selected.email || "—"}</p>
             <p><strong>Phone:</strong> {selected.phone || "—"}</p>
-            <p><strong>Specialty:</strong> {selected.specialty || "—"}</p>
+            <p><strong>Specialty:</strong> {getSpecialtyLabel(selected.specialty)}</p>
             <p><strong>Area:</strong> {selected.area || "—"}</p>
-            <p><strong>Applied:</strong> {formatDate(selected.applied)}</p>
+            <p><strong>Applied:</strong> {formatDate(selected.createdAt || selected.applied)}</p>
             <p><strong>Status:</strong> {selected.status}</p>
           </section>
         </div>
